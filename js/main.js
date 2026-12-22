@@ -36,17 +36,26 @@
   const statusEl = document.getElementById('media-status');
   if (!listEl) return;
 
-  // 검색어를 좁게 잡아야("정헌주 연세대") 동명이인 기사가 섞이지 않습니다.
-  // 필요하면 이 검색어를 바꿔서 범위를 조절하세요.
-  const SEARCH_QUERY = '정헌주 연세대';
+  // 정확한 이름과 소속을 함께 검색해 동명이인 기사가 섞이는 것을 줄입니다.
+  const SEARCH_QUERY = '"정헌주" "연세대"';
   const googleNewsRss =
     'https://news.google.com/rss/search?q=' +
     encodeURIComponent(SEARCH_QUERY) +
     '&hl=ko&gl=KR&ceid=KR:ko';
-  const proxyUrl =
-    'https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(googleNewsRss);
+  const bingNewsRss =
+    'https://www.bing.com/news/search?q=' +
+    encodeURIComponent(SEARCH_QUERY) +
+    '&format=rss';
+  const googleProxyUrl =
+    'https://api.rss2json.com/v1/api.json?count=20&rss_url=' +
+    encodeURIComponent(googleNewsRss);
+  const bingProxyUrl =
+    'https://api.rss2json.com/v1/api.json?count=20&rss_url=' +
+    encodeURIComponent(bingNewsRss);
   const fallbackSearchLink =
     'https://news.google.com/search?q=' + encodeURIComponent(SEARCH_QUERY) + '&hl=ko&gl=KR';
+  const CACHE_KEY = 'heonjoojung-media-feed-v2';
+  const CACHE_MAX_AGE = 12 * 60 * 60 * 1000;
 
   function showFallback(message) {
     if (statusEl) {
@@ -56,43 +65,105 @@
     }
   }
 
-  fetch(proxyUrl)
-    .then((res) => {
+  function formatDate(dateString) {
+    if (!dateString) return '';
+    const date = new Date(dateString);
+    if (Number.isNaN(date.getTime())) return dateString.split(' ')[0];
+    return [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, '0'),
+      String(date.getDate()).padStart(2, '0')
+    ].join('.');
+  }
+
+  function fetchProxy(url) {
+    return fetch(url).then((res) => {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
-    })
-    .then((data) => {
+    }).then((data) => {
       if (data.status !== 'ok' || !data.items || data.items.length === 0) {
-        showFallback('아직 자동으로 찾은 기사가 없습니다.');
-        return;
+        throw new Error('No media items');
       }
-      if (statusEl) statusEl.remove();
+      return data.items;
+    });
+  }
 
-      // 구글 뉴스 RSS는 관련도순으로 섞여서 오기 때문에, 화면에는 항상 최신 기사가
-      // 먼저 보이도록 pubDate 기준 내림차순으로 직접 정렬한다.
-      const sortedItems = data.items.slice().sort((a, b) => {
-        const dateA = a.pubDate ? new Date(a.pubDate).getTime() : 0;
-        const dateB = b.pubDate ? new Date(b.pubDate).getTime() : 0;
-        return dateB - dateA;
-      });
+  function readCache() {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY));
+      if (!cached || !Array.isArray(cached.items) || !cached.updatedAt) return null;
+      return cached;
+    } catch (_) {
+      return null;
+    }
+  }
 
-      const MAX_ITEMS = 8;
-      sortedItems.slice(0, MAX_ITEMS).forEach((item) => {
-        const li = document.createElement('li');
-        const date = item.pubDate ? item.pubDate.split(' ')[0] : '';
-        // rss2json이 title에 " - 언론사명"을 붙여주는 경우가 많아 그대로 활용합니다.
-        li.innerHTML =
-          '<a class="m-title" href="' +
-          item.link +
-          '" target="_blank" rel="noopener">' +
-          item.title +
-          '</a><div class="m-meta">' +
-          date +
-          '</div>';
-        listEl.appendChild(li);
-      });
+  function renderItems(items, isCached) {
+    const uniqueItems = [];
+    const seenLinks = new Set();
+
+    items.slice().sort((a, b) => {
+      const dateA = a.pubDate ? new Date(a.pubDate).getTime() : 0;
+      const dateB = b.pubDate ? new Date(b.pubDate).getTime() : 0;
+      return dateB - dateA;
+    }).forEach((item) => {
+      if (!item.title || !item.link || seenLinks.has(item.link)) return;
+      if (!item.title.includes('정헌주') && !item.title.includes('Heon Joo Jung')) return;
+      seenLinks.add(item.link);
+      uniqueItems.push(item);
+    });
+
+    if (uniqueItems.length === 0) {
+      throw new Error('No matching media items');
+    }
+
+    listEl.replaceChildren();
+    if (statusEl) statusEl.remove();
+
+    uniqueItems.slice(0, 10).forEach((item) => {
+      const li = document.createElement('li');
+      const link = document.createElement('a');
+      link.className = 'm-title';
+      link.href = item.link;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = item.title;
+
+      const meta = document.createElement('div');
+      meta.className = 'm-meta';
+      meta.textContent = formatDate(item.pubDate);
+      li.append(link, meta);
+      listEl.appendChild(li);
+    });
+
+    if (isCached && statusEl) {
+      const cached = readCache();
+      if (cached) {
+        const notice = document.createElement('p');
+        notice.className = 'media-status';
+        notice.textContent = '현재 뉴스 서버에 연결되지 않아 저장된 목록을 표시합니다.';
+        listEl.before(notice);
+      }
+    }
+  }
+
+  fetchProxy(googleProxyUrl)
+    .catch(() => fetchProxy(bingProxyUrl))
+    .then((items) => {
+      renderItems(items, false);
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        items,
+        updatedAt: Date.now()
+      }));
     })
     .catch(() => {
-      showFallback('지금은 최신 기사를 자동으로 불러오지 못했습니다(인터넷 연결을 확인해 주세요).');
+      const cached = readCache();
+      if (cached && Date.now() - cached.updatedAt < CACHE_MAX_AGE) {
+        try {
+          renderItems(cached.items, true);
+          return;
+        } catch (_) {}
+      }
+      showFallback('지금은 최신 기사를 자동으로 불러오지 못했습니다.');
     });
 })();
