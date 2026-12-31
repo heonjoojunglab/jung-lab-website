@@ -101,6 +101,7 @@
   function renderItems(items, isCached) {
     const uniqueItems = [];
     const seenLinks = new Set();
+    const seenTitles = new Set();
 
     items.slice().sort((a, b) => {
       const dateA = a.pubDate ? new Date(a.pubDate).getTime() : 0;
@@ -109,6 +110,11 @@
     }).forEach((item) => {
       if (!item.title || !item.link || seenLinks.has(item.link)) return;
       if (!item.title.includes('정헌주') && !item.title.includes('Heon Joo Jung')) return;
+      // 제목 끝의 " - 매체명"을 떼고 비교해 같은 기사의 전재본을 거릅니다.
+      const headline = item.title.replace(/\s+-\s+[^-]*$/, '').replace(/[^0-9A-Za-z가-힣]/g, '');
+      // 이름만 있는 항목은 기사가 아니라 인물·검색 페이지입니다.
+      if (headline === '정헌주' || headline === 'HeonJooJung' || seenTitles.has(headline)) return;
+      seenTitles.add(headline);
       seenLinks.add(item.link);
       uniqueItems.push(item);
     });

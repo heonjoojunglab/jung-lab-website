@@ -1,0 +1,4 @@
+# 저장소 관리용 문서는 홈페이지에 게시하지 않습니다.
+exclude:
+  - README.md
+  - CLAUDE.md
