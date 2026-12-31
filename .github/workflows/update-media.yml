@@ -1,0 +1,29 @@
+name: Update media coverage
+
+on:
+  schedule:
+    - cron: "17 21 * * *" # 매일 한국시간 06:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/update_media.py
+      - name: Commit and publish if changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add assets/data/media.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "미디어 보도 자동 갱신"
+          git push
+          # 기본 토큰으로 올린 커밋은 Pages 빌드를 시작하지 않으므로 직접 요청합니다.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

@@ -30,146 +30,50 @@
   }
 })();
 
-/* ---------- 미디어 보도 자동 업데이트 ---------- */
+/* ---------- 미디어 보도 자동 업데이트 ----------
+ * 기사 목록(assets/data/media.json)은 GitHub Actions가 하루 한 번 갱신합니다.
+ * (scripts/update_media.py) */
 (function loadMediaFeed() {
   const listEl = document.getElementById('media-feed');
   const statusEl = document.getElementById('media-status');
   if (!listEl) return;
 
-  // 정확한 이름과 소속을 함께 검색해 동명이인 기사가 섞이는 것을 줄입니다.
-  const SEARCH_QUERY = '"정헌주" "연세대"';
-  const googleNewsRss =
-    'https://news.google.com/rss/search?q=' +
-    encodeURIComponent(SEARCH_QUERY) +
-    '&hl=ko&gl=KR&ceid=KR:ko';
-  const bingNewsRss =
-    'https://www.bing.com/news/search?q=' +
-    encodeURIComponent(SEARCH_QUERY) +
-    '&format=rss';
-  const googleProxyUrl =
-    'https://api.rss2json.com/v1/api.json?count=20&rss_url=' +
-    encodeURIComponent(googleNewsRss);
-  const bingProxyUrl =
-    'https://api.rss2json.com/v1/api.json?count=20&rss_url=' +
-    encodeURIComponent(bingNewsRss);
-  const fallbackSearchLink =
-    'https://news.google.com/search?q=' + encodeURIComponent(SEARCH_QUERY) + '&hl=ko&gl=KR';
-  const CACHE_KEY = 'heonjoojung-media-feed-v2';
-  const CACHE_MAX_AGE = 12 * 60 * 60 * 1000;
+  const searchLink =
+    'https://news.google.com/search?q=' + encodeURIComponent('"정헌주" "연세대"') + '&hl=ko&gl=KR';
 
-  function showFallback(message) {
-    if (statusEl) {
-      statusEl.innerHTML =
-        message +
-        ' <a href="' + fallbackSearchLink + '" target="_blank" rel="noopener">구글 뉴스에서 직접 검색하기 →</a>';
-    }
-  }
-
-  function formatDate(dateString) {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    if (Number.isNaN(date.getTime())) return dateString.split(' ')[0];
-    return [
-      date.getFullYear(),
-      String(date.getMonth() + 1).padStart(2, '0'),
-      String(date.getDate()).padStart(2, '0')
-    ].join('.');
-  }
-
-  function fetchProxy(url) {
-    return fetch(url).then((res) => {
+  fetch('assets/data/media.json', { cache: 'no-cache' })
+    .then((res) => {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
-    }).then((data) => {
-      if (data.status !== 'ok' || !data.items || data.items.length === 0) {
-        throw new Error('No media items');
-      }
-      return data.items;
-    });
-  }
+    })
+    .then((data) => {
+      const cutoff = new Date();
+      cutoff.setFullYear(cutoff.getFullYear() - 1);
+      const items = data.items.filter((item) => new Date(item.date) >= cutoff);
+      if (items.length === 0) throw new Error('No media items');
 
-  function readCache() {
-    try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY));
-      if (!cached || !Array.isArray(cached.items) || !cached.updatedAt) return null;
-      return cached;
-    } catch (_) {
-      return null;
-    }
-  }
+      items.forEach((item) => {
+        const li = document.createElement('li');
+        const link = document.createElement('a');
+        link.className = 'm-title';
+        link.href = item.link;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = item.title;
 
-  function renderItems(items, isCached) {
-    const uniqueItems = [];
-    const seenLinks = new Set();
-    const seenTitles = new Set();
-
-    items.slice().sort((a, b) => {
-      const dateA = a.pubDate ? new Date(a.pubDate).getTime() : 0;
-      const dateB = b.pubDate ? new Date(b.pubDate).getTime() : 0;
-      return dateB - dateA;
-    }).forEach((item) => {
-      if (!item.title || !item.link || seenLinks.has(item.link)) return;
-      if (!item.title.includes('정헌주') && !item.title.includes('Heon Joo Jung')) return;
-      // 제목 끝의 " - 매체명"을 떼고 비교해 같은 기사의 전재본을 거릅니다.
-      const headline = item.title.replace(/\s+-\s+[^-]*$/, '').replace(/[^0-9A-Za-z가-힣]/g, '');
-      // 이름만 있는 항목은 기사가 아니라 인물·검색 페이지입니다.
-      if (headline === '정헌주' || headline === 'HeonJooJung' || seenTitles.has(headline)) return;
-      seenTitles.add(headline);
-      seenLinks.add(item.link);
-      uniqueItems.push(item);
-    });
-
-    if (uniqueItems.length === 0) {
-      throw new Error('No matching media items');
-    }
-
-    listEl.replaceChildren();
-    if (statusEl) statusEl.remove();
-
-    uniqueItems.slice(0, 10).forEach((item) => {
-      const li = document.createElement('li');
-      const link = document.createElement('a');
-      link.className = 'm-title';
-      link.href = item.link;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = item.title;
-
-      const meta = document.createElement('div');
-      meta.className = 'm-meta';
-      meta.textContent = formatDate(item.pubDate);
-      li.append(link, meta);
-      listEl.appendChild(li);
-    });
-
-    if (isCached && statusEl) {
-      const cached = readCache();
-      if (cached) {
-        const notice = document.createElement('p');
-        notice.className = 'media-status';
-        notice.textContent = '현재 뉴스 서버에 연결되지 않아 저장된 목록을 표시합니다.';
-        listEl.before(notice);
-      }
-    }
-  }
-
-  fetchProxy(googleProxyUrl)
-    .catch(() => fetchProxy(bingProxyUrl))
-    .then((items) => {
-      renderItems(items, false);
-      localStorage.setItem(CACHE_KEY, JSON.stringify({
-        items,
-        updatedAt: Date.now()
-      }));
+        const meta = document.createElement('div');
+        meta.className = 'm-meta';
+        meta.textContent = item.date.replaceAll('-', '.');
+        li.append(link, meta);
+        listEl.appendChild(li);
+      });
+      if (statusEl) statusEl.remove();
     })
     .catch(() => {
-      const cached = readCache();
-      if (cached && Date.now() - cached.updatedAt < CACHE_MAX_AGE) {
-        try {
-          renderItems(cached.items, true);
-          return;
-        } catch (_) {}
+      if (statusEl) {
+        statusEl.innerHTML =
+          '지금은 최신 기사를 불러오지 못했습니다. <a href="' + searchLink +
+          '" target="_blank" rel="noopener">구글 뉴스에서 직접 검색하기 →</a>';
       }
-      showFallback('지금은 최신 기사를 자동으로 불러오지 못했습니다.');
     });
 })();

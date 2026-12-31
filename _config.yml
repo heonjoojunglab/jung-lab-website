@@ -2,3 +2,4 @@
 exclude:
   - README.md
   - CLAUDE.md
+  - scripts
